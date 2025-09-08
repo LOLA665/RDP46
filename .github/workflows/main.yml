@@ -1,0 +1,53 @@
+name: Win11 RTX5090 Ti RDP Setup
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp_setup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Provision Win11 VM with RTX5090 Ti
+        run: |
+          RG=myRG
+          VM=MonRDP
+          REGION=eastus2
+          az vm create --resource-group $RG --location $REGION --name $VM --image MicrosoftWindowsDesktop:windows-11:win11-21h2-pro:latest --size Standard_NV96asr_v5 --storage-sku Premium_LRS --admin-username adminuser --admin-password ${{ secrets.VM_PASSWORD }} --no-wait
+
+      - name: Get VM Public IP
+        id: getip
+        run: |
+          RG=myRG
+          VM=MonRDP
+          IP=""
+          CNT=0
+          while [ -z "$IP" ] && [ $CNT -lt 30 ]; do
+            IP=$(az vm list-ip-addresses -g $RG -n $VM --query "[].virtualMachine.network.publicIpAddresses[0].ipAddress" -o tsv)
+            if [ -z "$IP" ]; then sleep 10; CNT=$((CNT + 1)); fi
+          done
+          echo "::set-output name=ip::$IP"
+
+      - name: Tailscale VPN Connect
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Verify VPN
+        run: |
+          if ! tailscale status; then exit 1; fi
+
+      - name: Show IP and Specs
+        run: |
+          echo "RDP IP: ${{ steps.getip.outputs.ip }}"
+          systeminfo
+          nvidia-smi
+          ipconfig | findstr /i "IPv4"
+
+      - name: Hold 6h
+        run: sleep 21600
+
+      - name: Delete VM
+        run: |
+          az vm deallocate --resource-group myRG --name MonRDP
+          az vm delete --resource-group myRG --name MonRDP --yes
